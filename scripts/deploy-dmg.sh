@@ -7,7 +7,6 @@ VERSION="${2:-dev}"
 BUILD_DIR="build"
 APP_PATH="${BUILD_DIR}/iDescriptor.app"
 
-
 echo "Deploying iDescriptor DMG for ${ARCH} architecture (version: ${VERSION})"
 
 # Determine the platform-specific suffix for the DMG name based on architecture
@@ -27,6 +26,8 @@ if [ ! -d "${APP_PATH}" ]; then
   exit 1
 fi
 
+# MacPorts prefix (default installation location)
+MACPORTS_PREFIX="/opt/local"
 
 GST_PLUGIN_DIR="${APP_PATH}/Contents/Frameworks/gstreamer"
 mkdir -p "${GST_PLUGIN_DIR}"
@@ -44,24 +45,29 @@ PLUGINS=(
   "libgstvolume"
 )
 
-BREW_PREFIX="$(brew --prefix)"
-
 # Copy GStreamer plugins
 for plugin in "${PLUGINS[@]}"; do
-  cp "${BREW_PREFIX}/lib/gstreamer-1.0/${plugin}.dylib" "${GST_PLUGIN_DIR}/"
+  cp "${MACPORTS_PREFIX}/lib/gstreamer-1.0/${plugin}.dylib" "${GST_PLUGIN_DIR}/"
 done
 
 # Copy gst-plugin-scanner
-cp "$(brew --prefix gstreamer)/libexec/gstreamer-1.0/gst-plugin-scanner" "${APP_PATH}/Contents/Frameworks/"
+cp "${MACPORTS_PREFIX}/libexec/gstreamer-1.0/gst-plugin-scanner" "${APP_PATH}/Contents/Frameworks/"
 
 # Bundle libjxl_cms
 # For some reason libjxl_cms is not bundled by macdeployqt, so we do it manually
-cp "${BREW_PREFIX}/lib/libjxl_cms.0.11.dylib" "${APP_PATH}/Contents/Frameworks/"
-install_name_tool -id "@rpath/libjxl_cms.0.11.dylib" "${APP_PATH}/Contents/Frameworks/libjxl_cms.0.11.dylib"
+# Using wildcard to handle version variations (0.11.0, 0.11.1, etc.)
+LIBJXL_CMS=$(ls "${MACPORTS_PREFIX}"/lib/libjxl_cms.*.dylib 2>/dev/null | head -n 1)
+if [ -n "${LIBJXL_CMS}" ]; then
+  LIBJXL_FILENAME=$(basename "${LIBJXL_CMS}")
+  cp "${LIBJXL_CMS}" "${APP_PATH}/Contents/Frameworks/"
+  install_name_tool -id "@rpath/${LIBJXL_FILENAME}" "${APP_PATH}/Contents/Frameworks/${LIBJXL_FILENAME}"
+  echo "✓ Bundled ${LIBJXL_FILENAME}"
+else
+  echo "⚠ Warning: libjxl_cms not found in ${MACPORTS_PREFIX}/lib"
+fi
 
 # Add RPATH to main executable
 install_name_tool -add_rpath "@executable_path/../Frameworks" "${APP_PATH}/Contents/MacOS/iDescriptor"
-
 
 # Copy GStreamer + GLib core libraries
 GST_LIBS=(
@@ -86,36 +92,23 @@ GST_LIBS=(
 FRAMEWORKS_DIR="${APP_PATH}/Contents/Frameworks"
 
 for lib in "${GST_LIBS[@]}"; do
-  if [ -f "${BREW_PREFIX}/lib/${lib}" ]; then
-    cp "${BREW_PREFIX}/lib/${lib}" "${FRAMEWORKS_DIR}/"
+  if [ -f "${MACPORTS_PREFIX}/lib/${lib}" ]; then
+    cp "${MACPORTS_PREFIX}/lib/${lib}" "${FRAMEWORKS_DIR}/"
     install_name_tool -id "@rpath/${lib}" "${FRAMEWORKS_DIR}/${lib}"
     echo "✓ Copied and fixed ID for ${lib}"
-  fi
-done
-
-# Copy FFmpeg libraries
-FFMPEG_LIB_DIR="$(brew --prefix ffmpeg)/lib"
-FFMPEG_LIBS=(
-  "libavformat"
-  "libavcodec"
-  "libavutil"
-  "libswscale"
-  "libavfilter"
-)
-
-for lib_base in "${FFMPEG_LIBS[@]}"; do
-  # Use find to get the full versioned filename
-  lib_path=$(find "${FFMPEG_LIB_DIR}" -name "${lib_base}.*.dylib" -print -quit)
-  if [ -f "$lib_path" ]; then
-    lib_name=$(basename "$lib_path")
-    cp "$lib_path" "${FRAMEWORKS_DIR}/"
-    #These maybe unneeded, macdeployqt already does this but just in case
-    install_name_tool -id "@rpath/${lib_name}" "${FRAMEWORKS_DIR}/${lib_name}"
-    echo "Copied and fixed rpath for ${lib_name}"
   else
-    echo "Warning: ${lib_base} library not found in ${FFMPEG_LIB_DIR}"
+    echo "⚠ Warning: ${lib} not found"
   fi
 done
+
+# Copy FFmpeg libavfilter (using wildcard for version flexibility)
+AVFILTER_LIBS=$(ls "${MACPORTS_PREFIX}"/lib/libavfilter.*.dylib 2>/dev/null)
+if [ -n "${AVFILTER_LIBS}" ]; then
+  cp ${AVFILTER_LIBS} "${FRAMEWORKS_DIR}/"
+  echo "✓ Copied FFmpeg libavfilter"
+else
+  echo "⚠ Warning: libavfilter not found"
+fi
 
 macdeployqt "${APP_PATH}" -qmldir=qml -verbose=2
 
@@ -132,3 +125,5 @@ create-dmg \
   --app-drop-link 425 190 \
   "${BUILD_DIR}/${DMG_NAME}" \
   "${APP_PATH}"
+
+echo "✓ Successfully created ${DMG_NAME}"
