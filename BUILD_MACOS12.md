@@ -145,7 +145,7 @@ Usually caused by missing libraries. Run `deploy-dmg.sh` to bundle all dependenc
 ## Testing
 
 The built app has been tested on:
-- macOS 12.7 (Monterey) - Intel
+- macOS 12.7.6 (Monterey) - Intel
 
 ## License
 
